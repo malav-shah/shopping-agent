@@ -15,6 +15,8 @@ from app.catalog import get_product
 
 
 def add_to_cart(conn: sqlite3.Connection, session_id: str, product_id: str, qty: int = 1) -> None:
+    if qty < 1:
+        raise ValueError(f"qty must be >= 1, got {qty}")
     if get_product(conn, product_id) is None:
         raise ValueError(f"Unknown product: {product_id}")
     conn.execute(

@@ -58,3 +58,22 @@ def test_checkout_summary_idempotent_until_cart_changes(conn):
 def test_checkout_empty_cart_raises(conn):
     with pytest.raises(ValueError, match="empty"):
         cart.checkout_summary(conn, SID)
+
+
+def test_add_invalid_qty_raises(conn):
+    with pytest.raises(ValueError, match="qty must be >= 1"):
+        cart.add_to_cart(conn, SID, "p01", 0)
+
+
+def test_clear_cart(conn):
+    cart.add_to_cart(conn, SID, "p01", 1)
+    cart.clear_cart(conn, SID)
+    assert cart.view_cart(conn, SID) == []
+
+
+def test_checkout_after_status_change_mints_new_order(conn):
+    cart.add_to_cart(conn, SID, "p01", 1)
+    first = cart.checkout_summary(conn, SID)["order_id"]
+    conn.execute("UPDATE orders SET status = 'CHARGED' WHERE order_id = ?", (first,))
+    conn.commit()
+    assert cart.checkout_summary(conn, SID)["order_id"] != first
