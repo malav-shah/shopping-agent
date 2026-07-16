@@ -62,3 +62,19 @@ def test_default_customer_id_roundtrip(conn):
     assert orders.get_default_customer_id(conn) == "cust_1"
     orders.set_default_customer_id(conn, "cust_2")
     assert orders.get_default_customer_id(conn) == "cust_2"
+
+
+def test_set_status_unknown_order_raises(conn):
+    with pytest.raises(ValueError, match="Unknown order"):
+        orders.set_status(conn, "ord_missing", "CHARGED")
+
+
+def test_get_payment_result_none_when_no_txn(conn):
+    oid = _make_order(conn)
+    assert orders.get_payment_result(conn, oid) is None
+
+
+def test_get_payment_result_exposes_order_status(conn):
+    oid = _make_order(conn)
+    orders.record_payment_result(conn, oid, method="card", txn_id="t1", result={"status": "PENDING_VBV"})
+    assert orders.get_payment_result(conn, oid)["order_status"] == "created"

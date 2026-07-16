@@ -4,6 +4,9 @@ from __future__ import annotations
 import json
 import sqlite3
 
+STATUS_CREATED = "created"
+STATUS_CHARGED = "CHARGED"
+
 
 def get_order(conn: sqlite3.Connection, order_id: str) -> dict | None:
     row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
@@ -23,17 +26,21 @@ def list_orders(conn: sqlite3.Connection, session_id: str) -> list[dict]:
 
 
 def set_status(conn: sqlite3.Connection, order_id: str, status: str) -> None:
-    conn.execute("UPDATE orders SET status = ? WHERE order_id = ?", (status, order_id))
+    cur = conn.execute("UPDATE orders SET status = ? WHERE order_id = ?", (status, order_id))
+    if cur.rowcount == 0:
+        raise ValueError(f"Unknown order: {order_id}")
     conn.commit()
 
 
 def record_payment_result(
     conn: sqlite3.Connection, order_id: str, method: str, txn_id: str | None, result: dict
 ) -> None:
-    conn.execute(
+    cur = conn.execute(
         "UPDATE orders SET payment_method = ?, txn_id = ?, txn_result_json = ? WHERE order_id = ?",
         (method, txn_id, json.dumps(result), order_id),
     )
+    if cur.rowcount == 0:
+        raise ValueError(f"Unknown order: {order_id}")
     conn.commit()
 
 
@@ -45,14 +52,14 @@ def get_payment_result(conn: sqlite3.Connection, order_id: str) -> dict | None:
         "order_id": order_id,
         "method": o["payment_method"],
         "txn_id": o["txn_id"],
-        "status": o["status"],
+        "order_status": o["status"],
         "result": json.loads(o["txn_result_json"]),
     }
 
 
 def is_refundable(conn: sqlite3.Connection, order_id: str) -> bool:
     o = get_order(conn, order_id)
-    return bool(o and o["status"] == "CHARGED")
+    return bool(o and o["status"] == STATUS_CHARGED)
 
 
 def get_default_customer_id(conn: sqlite3.Connection) -> str | None:
