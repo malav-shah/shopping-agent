@@ -46,6 +46,9 @@ def create_app(conn: sqlite3.Connection, juspay, settings: Settings | None) -> F
         o = orders.get_order(conn, req.order_id)
         if not o:
             raise HTTPException(404, "Unknown order")
+        # 404 (not 403) for cross-session access, to avoid an order-id oracle.
+        if o["session_id"] != req.session_id:
+            raise HTTPException(404, "Unknown order")
         # Ensure the Juspay order exists (idempotent on Juspay's side for same order_id).
         await juspay.call("create_order", {
             "order_id": req.order_id,
@@ -68,8 +71,14 @@ def create_app(conn: sqlite3.Connection, juspay, settings: Settings | None) -> F
             })
             method = "card"
         result = await juspay.call("create_txn", txn_args)
+        # Record first (keep the local trace), then surface transport-level MCP
+        # errors as 502 so the agent doesn't long-poll a txn that never started.
+        # A gateway decline (valid JSON, e.g. AUTHORIZATION_FAILED) still
+        # returns 200/submitted — wait_for_payment resolves that quickly.
         orders.record_payment_result(conn, req.order_id, method=method,
                                      txn_id=result.get("txn_id"), result=result)
+        if result.get("is_error"):
+            raise HTTPException(502, "Payment submission failed at the gateway")
         return {"submitted": True, "order_id": req.order_id}
 
     @app.get("/orders")

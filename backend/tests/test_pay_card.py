@@ -1,7 +1,7 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app import cart, catalog
+from app import cart, catalog, orders
 from app.db import init_db
 from app.main import create_app
 from tests.fake_juspay import FakeJuspay
@@ -41,6 +41,8 @@ async def test_pay_card_new_card_success(client_and_fake):
     # raw PAN reached the fake juspay client, and only there
     txn_args = dict(fake.calls)["create_txn"]
     assert txn_args["card_number"] == CARD["card_number"]
+    rec = orders.get_payment_result(conn, oid)
+    assert rec is not None and rec["txn_id"] == f"txn_{oid}"
 
 
 async def test_pay_card_saved_card_uses_token(client_and_fake):
@@ -51,6 +53,22 @@ async def test_pay_card_saved_card_uses_token(client_and_fake):
         "card": {"card_token": "tok_abc", "card_security_code": "123"}})
     assert r.status_code == 200
     assert dict(fake.calls)["create_txn"]["card_token"] == "tok_abc"
+
+
+async def test_pay_card_mcp_error_returns_502(client_and_fake):
+    client, conn, fake = client_and_fake
+    oid = _order(conn)
+    fake.error_on_tool = "create_txn"
+    r = await client.post("/pay/card", json={"session_id": SID, "order_id": oid, "card": CARD})
+    assert r.status_code == 502
+    assert orders.get_payment_result(conn, oid) is not None  # still recorded locally
+
+
+async def test_pay_card_wrong_session_404(client_and_fake):
+    client, conn, fake = client_and_fake
+    oid = _order(conn)
+    r = await client.post("/pay/card", json={"session_id": "other", "order_id": oid, "card": CARD})
+    assert r.status_code == 404
 
 
 async def test_pay_card_unknown_order_404(client_and_fake):

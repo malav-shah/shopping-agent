@@ -7,6 +7,7 @@ class FakeJuspay:
         self.calls: list[tuple[str, dict]] = []
         self.orders: dict[str, str] = {}          # order_id -> status
         self.fail_next_txn = False
+        self.error_on_tool: str | None = None     # simulate MCP/transport-level error for one tool
 
     async def start(self):  # interface parity
         pass
@@ -16,6 +17,9 @@ class FakeJuspay:
 
     async def call(self, tool: str, args: dict) -> dict:
         self.calls.append((tool, args))
+        if self.error_on_tool == tool:
+            self.error_on_tool = None
+            return {"raw": "boom", "is_error": True}
         if tool == "create_order":
             self.orders[args["order_id"]] = "NEW"
             return {"order_id": args["order_id"], "status": "NEW"}
