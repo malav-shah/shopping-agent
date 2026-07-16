@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import sqlite3
 
+from app.cart import _cart_hash, view_cart
+
 STATUS_CREATED = "created"
 STATUS_CHARGED = "CHARGED"
 
@@ -62,17 +64,18 @@ def is_refundable(conn: sqlite3.Connection, order_id: str) -> bool:
     return bool(o and o["status"] == STATUS_CHARGED)
 
 
+PAYABLE_STATUSES = {STATUS_CREATED, "AUTHORIZATION_FAILED", "AUTHENTICATION_FAILED", "JUSPAY_DECLINED"}
+
+
 def is_payable(conn: sqlite3.Connection, order_id: str, session_id: str) -> bool:
-    """Payable = status 'created' AND the most recent created order for the session."""
+    """Payable = belongs to the session, not already charged/refunded/pending,
+    and matches the session's CURRENT cart (same rule checkout_summary uses to
+    reuse an order). Failed payments stay payable so the agent can retry the
+    same order_id per the spec."""
     o = get_order(conn, order_id)
-    if not o or o["session_id"] != session_id or o["status"] != STATUS_CREATED:
+    if not o or o["session_id"] != session_id or o["status"] not in PAYABLE_STATUSES:
         return False
-    latest = conn.execute(
-        "SELECT order_id FROM orders WHERE session_id = ? AND status = ? "
-        "ORDER BY created_at DESC, rowid DESC LIMIT 1",
-        (session_id, STATUS_CREATED),
-    ).fetchone()
-    return latest is not None and latest["order_id"] == order_id
+    return _cart_hash(view_cart(conn, session_id)) == o["cart_hash"]
 
 
 def get_default_customer_id(conn: sqlite3.Connection) -> str | None:

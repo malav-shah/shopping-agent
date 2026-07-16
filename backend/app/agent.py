@@ -34,7 +34,9 @@ payments through Juspay's SANDBOX. Prices are in INR.
    - "new card": call request_card_entry(order_id). Card details go straight to the
      backend — you will NEVER see card numbers, and you must NEVER ask for them in chat.
      When you receive a "Payment submitted" message, call get_payment_result(order_id),
-     then wait_for_payment(order_id).
+     then wait_for_payment(order_id). If get_payment_result contains an
+     authentication/redirect URL (3DS/VBV), share that URL with the user as a link and
+     tell them to complete authentication there, then wait_for_payment.
    - "saved card": call mcp__juspay__list_cards / get_saved_payment_methods for customer
      "shopping_agent_user", present the masked cards, then request_card_entry(order_id,
      card_token=<chosen>). Then as above.

@@ -97,7 +97,14 @@ async def test_pay_card_superseded_order_409(client_and_fake):
 async def test_pay_card_charged_order_409(client_and_fake):
     client, conn, fake = client_and_fake
     oid = _order(conn)
-    from app import orders
     orders.set_status(conn, oid, "CHARGED")
     r = await client.post("/pay/card", json={"session_id": SID, "order_id": oid, "card": CARD})
     assert r.status_code == 409
+
+
+async def test_pay_card_retry_after_decline_allowed(client_and_fake):
+    client, conn, fake = client_and_fake
+    oid = _order(conn)
+    orders.set_status(conn, oid, "AUTHORIZATION_FAILED")
+    r = await client.post("/pay/card", json={"session_id": SID, "order_id": oid, "card": CARD})
+    assert r.status_code == 200

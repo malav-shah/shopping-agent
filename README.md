@@ -36,6 +36,12 @@ Refunds: ask the agent ("refund my last order").
 Sandbox test cards: see the Juspay docs (test card numbers section) at https://juspay.io/in/docs
 
 ## First-run checklist (needs your sandbox credentials)
+- **3DS/VBV**: sandbox card payments may return PENDING_VBV with an authentication URL;
+  the agent will share the link — complete it in the browser, then the status poll resolves.
+- **Docker startup**: each new chat session starts its own juspay-mcp Docker container with
+  `--pull=always` (slow first turn per session; containers exit with the backend). Remove
+  `--pull=always` in `app/agent.py` and `app/juspay_client.py` for faster local restarts.
+
 1. **Schema reconciliation**: `cd backend && uv run python scripts/dump_juspay_tools.py`
    prints the real juspay-mcp tool schemas. Compare field names against:
    - `app/main.py` /pay/card (`create_order`, `create_txn` payloads)

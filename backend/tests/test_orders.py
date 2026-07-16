@@ -80,13 +80,21 @@ def test_get_payment_result_exposes_order_status(conn):
     assert orders.get_payment_result(conn, oid)["order_status"] == "created"
 
 
-def test_is_payable_latest_created_only(conn):
+def test_is_payable_cart_hash_and_status_rules(conn):
     first = _make_order(conn)
     assert orders.is_payable(conn, first, SID)
-    cart.add_to_cart(conn, SID, "p23", 1)
+    assert not orders.is_payable(conn, first, "other")   # wrong session
+
+    cart.add_to_cart(conn, SID, "p23", 1)                # cart changed → first superseded
+    assert not orders.is_payable(conn, first, SID)
     second = cart.checkout_summary(conn, SID)["order_id"]
     assert orders.is_payable(conn, second, SID)
-    assert not orders.is_payable(conn, first, SID)      # superseded
-    orders.set_status(conn, second, "CHARGED")
-    assert not orders.is_payable(conn, second, SID)     # already charged
-    assert not orders.is_payable(conn, first, "other")  # wrong session
+
+    orders.set_status(conn, second, "AUTHORIZATION_FAILED")   # declined → retry allowed
+    assert orders.is_payable(conn, second, SID)
+
+    orders.set_status(conn, second, "CHARGED")           # paid → not payable
+    assert not orders.is_payable(conn, second, SID)
+
+    cart.remove_from_cart(conn, SID, "p23")              # cart reverted → first current again
+    assert orders.is_payable(conn, first, SID)           # matches checkout_summary reuse

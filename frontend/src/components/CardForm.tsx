@@ -1,5 +1,5 @@
 import { useState, type ChangeEvent, type FormEvent } from "react";
-import { payCard } from "../api";
+import { HttpError, payCard } from "../api";
 
 interface Props {
   sessionId: string; orderId: string; mode: "full" | "cvv"; cardToken?: string | null;
@@ -11,6 +11,7 @@ export function CardForm({ sessionId, orderId, mode, cardToken, send }: Props) {
                                name_on_card: "", card_security_code: "" });
   const [save, setSave] = useState(false);
   const [state, setState] = useState<"idle" | "submitting" | "done" | "error">("idle");
+  const [errorMsg, setErrorMsg] = useState("");
   const set = (k: string) => (e: ChangeEvent<HTMLInputElement>) =>
     setF((p) => ({ ...p, [k]: e.target.value }));
 
@@ -25,7 +26,10 @@ export function CardForm({ sessionId, orderId, mode, cardToken, send }: Props) {
       setState("done");
       // Card data went browser→backend only. Now nudge the agent to check the result.
       send(`Payment submitted for order ${orderId} — please check the result.`, false);
-    } catch {
+    } catch (err) {
+      setErrorMsg(err instanceof HttpError && err.status === 409
+        ? "This order is no longer payable — ask the agent to check out again."
+        : "Payment submission failed — try again.");
       setState("error");
     }
   }
@@ -54,7 +58,7 @@ export function CardForm({ sessionId, orderId, mode, cardToken, send }: Props) {
         <button className="btn" disabled={state === "submitting"}>
           {state === "submitting" ? "Paying…" : "Pay securely"}
         </button>
-        {state === "error" && <span style={{ color: "#b91c1c" }}>Payment submission failed — try again.</span>}
+        {state === "error" && <span style={{ color: "#b91c1c" }}>{errorMsg}</span>}
       </div>
     </form>
   );
