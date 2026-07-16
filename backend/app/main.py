@@ -1,0 +1,97 @@
+"""FastAPI app. create_app takes injected deps so tests run with fakes."""
+from __future__ import annotations
+
+import os
+import sqlite3
+from contextlib import asynccontextmanager
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+from app import catalog, orders
+from app.config import Settings, load_settings
+from app.db import init_db
+from app.juspay_client import JuspayClient, docker_params
+
+
+class CardPayload(BaseModel):
+    card_number: str | None = None
+    card_exp_month: str | None = None
+    card_exp_year: str | None = None
+    name_on_card: str | None = None
+    card_token: str | None = None
+    card_security_code: str
+    save_card: bool = False
+
+
+class PayCardRequest(BaseModel):
+    session_id: str
+    order_id: str
+    card: CardPayload
+
+
+def create_app(conn: sqlite3.Connection, juspay, settings: Settings | None) -> FastAPI:
+    app = FastAPI(title="shopping-agent")
+    app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"],
+                       allow_methods=["*"], allow_headers=["*"])
+    app.state.conn = conn
+    app.state.juspay = juspay
+    app.state.settings = settings
+    app.state.agents = {}
+
+    @app.post("/pay/card")
+    async def pay_card(req: PayCardRequest):
+        o = orders.get_order(conn, req.order_id)
+        if not o:
+            raise HTTPException(404, "Unknown order")
+        # Ensure the Juspay order exists (idempotent on Juspay's side for same order_id).
+        await juspay.call("create_order", {
+            "order_id": req.order_id,
+            "amount": o["amount_inr"],
+            "currency": "INR",
+            "customer_id": orders.get_default_customer_id(conn) or "shopping_agent_user",
+        })
+        txn_args: dict = {"order_id": req.order_id, "payment_method_type": "CARD",
+                          "card_security_code": req.card.card_security_code}
+        if req.card.card_token:
+            txn_args["card_token"] = req.card.card_token
+            method = "saved_card"
+        else:
+            txn_args.update({
+                "card_number": req.card.card_number,
+                "card_exp_month": req.card.card_exp_month,
+                "card_exp_year": req.card.card_exp_year,
+                "name_on_card": req.card.name_on_card or "",
+                "save_to_locker": req.card.save_card,
+            })
+            method = "card"
+        result = await juspay.call("create_txn", txn_args)
+        orders.record_payment_result(conn, req.order_id, method=method,
+                                     txn_id=result.get("txn_id"), result=result)
+        return {"submitted": True, "order_id": req.order_id}
+
+    @app.get("/orders")
+    async def list_orders(session_id: str):
+        return orders.list_orders(conn, session_id)
+
+    return app
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
+    await app.state.juspay.start()
+    yield
+    await app.state.juspay.stop()
+
+
+def build_production_app() -> FastAPI:
+    load_dotenv()
+    settings = load_settings(os.environ)
+    conn = init_db(settings.db_path)
+    catalog.seed_products(conn)
+    juspay = JuspayClient(docker_params(settings))
+    app = create_app(conn=conn, juspay=juspay, settings=settings)
+    app.router.lifespan_context = _lifespan
+    return app
