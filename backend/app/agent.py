@@ -1,6 +1,7 @@
 """Agent session management: one ClaudeSDKClient per chat session."""
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 
 from claude_agent_sdk import (
@@ -91,6 +92,7 @@ class AgentSession:
     def __init__(self, session_id: str, conn: sqlite3.Connection, juspay, settings: Settings,
                  juspay_mcp_config: dict | None = None):
         self.session_id = session_id
+        self.lock = asyncio.Lock()  # one turn at a time per session
         options = ClaudeAgentOptions(
             system_prompt=SYSTEM_PROMPT,
             mcp_servers={

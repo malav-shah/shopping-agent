@@ -101,18 +101,23 @@ def create_app(conn: sqlite3.Connection, juspay, settings: Settings | None) -> F
             app.state.agents[req.session_id] = AgentSession(
                 req.session_id, conn, juspay, settings)
         session: AgentSession = app.state.agents[req.session_id]
+        if session.lock.locked():
+            raise HTTPException(409, "A turn is already in progress for this session")
 
         async def stream():
-            q = queue_for(req.session_id)
-            turn = asyncio.create_task(session.run_turn(req.message))
-            try:
-                while True:
-                    event = await q.get()
-                    yield f"data: {_json.dumps(event)}\n\n"
-                    if event["type"] == "done":
-                        break
-            finally:
-                await turn
+            async with session.lock:
+                q = queue_for(req.session_id)
+                while not q.empty():  # drain stale events from a disconnected prior stream
+                    q.get_nowait()
+                turn = asyncio.create_task(session.run_turn(req.message))
+                try:
+                    while True:
+                        event = await q.get()
+                        yield f"data: {_json.dumps(event)}\n\n"
+                        if event["type"] == "done":
+                            break
+                finally:
+                    await turn
         return StreamingResponse(stream(), media_type="text/event-stream")
 
     return app
