@@ -83,3 +83,21 @@ async def test_orders_endpoint(client_and_fake):
     r = await client.get("/orders", params={"session_id": SID})
     assert r.status_code == 200
     assert r.json()[0]["order_id"] == oid
+
+
+async def test_pay_card_superseded_order_409(client_and_fake):
+    client, conn, fake = client_and_fake
+    first = _order(conn)
+    cart.add_to_cart(conn, SID, "p23", 1)
+    cart.checkout_summary(conn, SID)  # supersedes first
+    r = await client.post("/pay/card", json={"session_id": SID, "order_id": first, "card": CARD})
+    assert r.status_code == 409
+
+
+async def test_pay_card_charged_order_409(client_and_fake):
+    client, conn, fake = client_and_fake
+    oid = _order(conn)
+    from app import orders
+    orders.set_status(conn, oid, "CHARGED")
+    r = await client.post("/pay/card", json={"session_id": SID, "order_id": oid, "card": CARD})
+    assert r.status_code == 409

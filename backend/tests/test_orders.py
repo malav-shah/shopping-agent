@@ -78,3 +78,15 @@ def test_get_payment_result_exposes_order_status(conn):
     oid = _make_order(conn)
     orders.record_payment_result(conn, oid, method="card", txn_id="t1", result={"status": "PENDING_VBV"})
     assert orders.get_payment_result(conn, oid)["order_status"] == "created"
+
+
+def test_is_payable_latest_created_only(conn):
+    first = _make_order(conn)
+    assert orders.is_payable(conn, first, SID)
+    cart.add_to_cart(conn, SID, "p23", 1)
+    second = cart.checkout_summary(conn, SID)["order_id"]
+    assert orders.is_payable(conn, second, SID)
+    assert not orders.is_payable(conn, first, SID)      # superseded
+    orders.set_status(conn, second, "CHARGED")
+    assert not orders.is_payable(conn, second, SID)     # already charged
+    assert not orders.is_payable(conn, first, "other")  # wrong session

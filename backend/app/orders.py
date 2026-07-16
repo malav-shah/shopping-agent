@@ -62,6 +62,19 @@ def is_refundable(conn: sqlite3.Connection, order_id: str) -> bool:
     return bool(o and o["status"] == STATUS_CHARGED)
 
 
+def is_payable(conn: sqlite3.Connection, order_id: str, session_id: str) -> bool:
+    """Payable = status 'created' AND the most recent created order for the session."""
+    o = get_order(conn, order_id)
+    if not o or o["session_id"] != session_id or o["status"] != STATUS_CREATED:
+        return False
+    latest = conn.execute(
+        "SELECT order_id FROM orders WHERE session_id = ? AND status = ? "
+        "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        (session_id, STATUS_CREATED),
+    ).fetchone()
+    return latest is not None and latest["order_id"] == order_id
+
+
 def get_default_customer_id(conn: sqlite3.Connection) -> str | None:
     row = conn.execute("SELECT value FROM kv WHERE key = 'default_customer_id'").fetchone()
     return row["value"] if row else None

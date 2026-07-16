@@ -59,6 +59,8 @@ def create_app(conn: sqlite3.Connection, juspay, settings: Settings | None) -> F
         # 404 (not 403) for cross-session access, to avoid an order-id oracle.
         if o["session_id"] != req.session_id:
             raise HTTPException(404, "Unknown order")
+        if not orders.is_payable(conn, req.order_id, req.session_id):
+            raise HTTPException(409, f"Order is not payable (status: {o['status']})")
         # Ensure the Juspay order exists (idempotent on Juspay's side for same order_id).
         await juspay.call("create_order", {
             "order_id": req.order_id,
