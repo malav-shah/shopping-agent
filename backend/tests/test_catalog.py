@@ -46,3 +46,10 @@ def test_seed_is_idempotent(conn):
 def test_filtered_search_caps_at_10(conn):
     results = catalog.search_products(conn, "", max_price=10000)
     assert len(results) == 10
+
+
+def test_search_tokenized_and_match(conn):
+    # every token must match somewhere; extra generic words don't kill the search
+    results = catalog.search_products(conn, "Atomic Habits book")
+    assert [r["id"] for r in results] == ["p23"]
+    assert catalog.search_products(conn, "atomic nonexistentword") == []

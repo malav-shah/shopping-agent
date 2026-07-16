@@ -26,9 +26,11 @@ def search_products(
 ) -> list[dict]:
     sql = "SELECT * FROM products WHERE 1=1"
     params: list = []
-    if query:
+    # Tokenized AND-match: every word must appear somewhere in name/description/
+    # category ("Atomic Habits book" still finds the book; full-phrase LIKE wouldn't).
+    for token in query.split():
         sql += " AND (name LIKE ? OR description LIKE ? OR category LIKE ?)"
-        like = f"%{query}%"
+        like = f"%{token}%"
         params += [like, like, like]
     if category:
         sql += " AND category = ?"

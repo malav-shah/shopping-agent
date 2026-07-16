@@ -13,6 +13,7 @@ import json
 import sqlite3
 
 from google import genai
+from google.genai import errors as gerrors
 from google.genai import types as gtypes
 
 from app.config import Settings
@@ -20,6 +21,7 @@ from app.events import push
 from app.shop_tools import make_shop_tools
 
 MAX_STEPS = 24  # tool-call rounds per user turn
+RATE_LIMIT_BACKOFFS = [15, 30, 60]  # seconds to sleep on consecutive 429s
 
 SYSTEM_PROMPT_TEMPLATE = """You are a shopping assistant for a demo store, with the ability to take
 payments through Juspay's SANDBOX. Prices are in INR. The Juspay merchant_id is
@@ -153,6 +155,19 @@ class AgentSession:
             tools=[gtypes.Tool(function_declarations=declarations)],
         )
 
+    async def _generate(self):
+        """generate_content with retry on free-tier 429 rate limits."""
+        for i, backoff in enumerate([*RATE_LIMIT_BACKOFFS, None]):
+            try:
+                return await self.client.aio.models.generate_content(
+                    model=self.model, contents=self.history, config=self.config)
+            except gerrors.APIError as e:
+                if e.code != 429 or backoff is None:
+                    raise
+                push(self.session_id, {"type": "text",
+                                       "text": f"(rate limited — retrying in {backoff}s…)"})
+                await asyncio.sleep(backoff)
+
     async def _dispatch(self, name: str, args: dict) -> dict | list:
         if not name.startswith("_") and name in self.shop_tools:
             result = await self.shop_tools[name].handler(args)
@@ -166,8 +181,7 @@ class AgentSession:
         try:
             self.history.append(gtypes.Content(role="user", parts=[gtypes.Part(text=user_message)]))
             for _ in range(MAX_STEPS):
-                resp = await self.client.aio.models.generate_content(
-                    model=self.model, contents=self.history, config=self.config)
+                resp = await self._generate()
                 content = resp.candidates[0].content
                 self.history.append(content)
                 calls = []
