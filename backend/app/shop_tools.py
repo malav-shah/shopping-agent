@@ -13,6 +13,7 @@ from claude_agent_sdk import create_sdk_mcp_server, tool
 
 from app import cart, catalog, orders
 from app.events import push
+from app.juspay_client import TERMINAL_STATUSES
 
 
 def _text(payload) -> dict:
@@ -21,7 +22,10 @@ def _text(payload) -> dict:
 
 def make_shop_tools(session_id: str, conn: sqlite3.Connection, juspay) -> dict:
     @tool("search_products", "Search the product catalog by keyword, optional category and max price (INR).",
-          {"query": str, "category": str, "max_price": int})
+          {"type": "object",
+           "properties": {"query": {"type": "string"}, "category": {"type": "string"},
+                          "max_price": {"type": "integer"}},
+           "required": ["query"]})
     async def search_products(args):
         results = catalog.search_products(
             conn, args.get("query", ""), args.get("category") or None, args.get("max_price"))
@@ -33,7 +37,10 @@ def make_shop_tools(session_id: str, conn: sqlite3.Connection, juspay) -> dict:
         p = catalog.get_product(conn, args["product_id"])
         return _text(p or {"error": "not found"})
 
-    @tool("add_to_cart", "Add a product to the cart.", {"product_id": str, "qty": int})
+    @tool("add_to_cart", "Add a product to the cart.",
+          {"type": "object",
+           "properties": {"product_id": {"type": "string"}, "qty": {"type": "integer"}},
+           "required": ["product_id"]})
     async def add_to_cart(args):
         try:
             cart.add_to_cart(conn, session_id, args["product_id"], args.get("qty", 1))
@@ -78,7 +85,9 @@ def make_shop_tools(session_id: str, conn: sqlite3.Connection, juspay) -> dict:
     @tool("request_card_entry",
           "Show the card entry form in the UI. Pass card_token to collect CVV only (saved card). "
           "Card data goes directly to the backend, never through you.",
-          {"order_id": str, "card_token": str})
+          {"type": "object",
+           "properties": {"order_id": {"type": "string"}, "card_token": {"type": "string"}},
+           "required": ["order_id"]})
     async def request_card_entry(args):
         token = args.get("card_token")
         push(session_id, {"type": "card_form", "order_id": args["order_id"],
@@ -88,7 +97,10 @@ def make_shop_tools(session_id: str, conn: sqlite3.Connection, juspay) -> dict:
 
     @tool("show_upi",
           "Render a UPI intent URL in the UI as a deep-link button (variant='intent') or QR code (variant='qr').",
-          {"order_id": str, "intent_url": str, "variant": str})
+          {"type": "object",
+           "properties": {"order_id": {"type": "string"}, "intent_url": {"type": "string"},
+                          "variant": {"type": "string"}},
+           "required": ["order_id", "intent_url"]})
     async def show_upi(args):
         push(session_id, {"type": "upi", "order_id": args["order_id"],
                           "intent_url": args["intent_url"], "variant": args.get("variant", "qr")})
@@ -97,12 +109,17 @@ def make_shop_tools(session_id: str, conn: sqlite3.Connection, juspay) -> dict:
     @tool("wait_for_payment",
           "Poll Juspay order status until terminal (CHARGED/failed) or timeout; updates the local order. "
           "Call after a payment was submitted. Re-call if it returns PENDING.",
-          {"order_id": str, "timeout_s": int})
+          {"type": "object",
+           "properties": {"order_id": {"type": "string"}, "timeout_s": {"type": "integer"}},
+           "required": ["order_id"]})
     async def wait_for_payment(args):
         oid = args["order_id"]
+        if not orders.get_order(conn, oid):
+            return _text({"error": "unknown order"})
         status = await juspay.poll_until_terminal(oid, timeout_s=min(args.get("timeout_s", 120), 240))
         s = str(status.get("status", "PENDING")).upper()
-        orders.set_status(conn, oid, s)
+        if s in TERMINAL_STATUSES:
+            orders.set_status(conn, oid, s)
         if s == "CHARGED":
             cart.clear_cart(conn, session_id)
         push(session_id, {"type": "order_status", "order_id": oid, "status": s})

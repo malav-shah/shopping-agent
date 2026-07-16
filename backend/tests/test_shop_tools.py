@@ -59,3 +59,40 @@ async def test_wait_for_payment_updates_local_order(tools, tmp_path):
     await fake.call("create_txn", {"order_id": oid})
     result = _payload(await tools["wait_for_payment"].handler({"order_id": oid, "timeout_s": 5}))
     assert result["status"] == "CHARGED"
+
+
+async def test_schema_marks_optional_params(tools):
+    # request_card_entry must not require card_token; search must not require category
+    assert "card_token" not in tools["request_card_entry"].input_schema.get("required", [])
+    assert tools["search_products"].input_schema.get("required") == ["query"]
+
+
+async def test_wait_for_payment_failure_does_not_clear_cart(tools):
+    await tools["add_to_cart"].handler({"product_id": "p01", "qty": 1})
+    summary = _payload(await tools["checkout_summary"].handler({}))
+    oid = summary["order_id"]
+    fake = tools["_juspay"]
+    fake.fail_next_txn = True
+    await fake.call("create_order", {"order_id": oid})
+    await fake.call("create_txn", {"order_id": oid})
+    result = _payload(await tools["wait_for_payment"].handler({"order_id": oid, "timeout_s": 5}))
+    assert result["status"] == "AUTHORIZATION_FAILED"
+    cart_items = _payload(await tools["view_cart"].handler({}))
+    assert cart_items  # cart NOT cleared on failure
+
+
+async def test_wait_for_payment_pending_does_not_overwrite_created(tools):
+    await tools["add_to_cart"].handler({"product_id": "p01", "qty": 1})
+    summary = _payload(await tools["checkout_summary"].handler({}))
+    oid = summary["order_id"]
+    # FakeJuspay returns NEW (non-terminal) for an order never charged
+    await tools["_juspay"].call("create_order", {"order_id": oid})
+    result = _payload(await tools["wait_for_payment"].handler({"order_id": oid, "timeout_s": 1}))
+    assert result["status"] == "NEW"
+    # idempotency preserved: same order id on re-checkout
+    assert _payload(await tools["checkout_summary"].handler({}))["order_id"] == oid
+
+
+async def test_wait_for_payment_unknown_order_returns_error(tools):
+    result = _payload(await tools["wait_for_payment"].handler({"order_id": "ord_nope"}))
+    assert result["error"] == "unknown order"
