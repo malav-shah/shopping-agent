@@ -41,3 +41,8 @@ def test_seed_is_idempotent(conn):
     before = len(catalog.search_products(conn, ""))
     catalog.seed_products(conn)
     assert len(catalog.search_products(conn, "")) == before
+
+
+def test_filtered_search_caps_at_10(conn):
+    results = catalog.search_products(conn, "", max_price=10000)
+    assert len(results) == 10
