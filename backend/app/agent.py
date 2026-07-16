@@ -153,6 +153,9 @@ class AgentSession:
         self.config = gtypes.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT_TEMPLATE.format(merchant_id=settings.juspay_merchant_id),
             tools=[gtypes.Tool(function_declarations=declarations)],
+            # gemini-2.5-flash can burn the whole response on internal thinking and
+            # return zero parts in tool-calling loops; disable thinking here.
+            thinking_config=gtypes.ThinkingConfig(thinking_budget=0),
         )
 
     async def _generate(self):
@@ -180,12 +183,21 @@ class AgentSession:
         """Send one user turn; stream agent output into the session's event queue."""
         try:
             self.history.append(gtypes.Content(role="user", parts=[gtypes.Part(text=user_message)]))
+            empty_retries = 0
             for _ in range(MAX_STEPS):
                 resp = await self._generate()
                 content = resp.candidates[0].content
+                if not content or not content.parts:
+                    # Rare empty response; retry once without polluting history.
+                    if empty_retries < 1:
+                        empty_retries += 1
+                        continue
+                    push(self.session_id, {"type": "error",
+                                           "text": "The agent returned an empty response — please try again."})
+                    break
                 self.history.append(content)
                 calls = []
-                for part in content.parts or []:
+                for part in content.parts:
                     if part.text:
                         push(self.session_id, {"type": "text", "text": part.text})
                     if part.function_call:
