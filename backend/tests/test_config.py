@@ -12,6 +12,7 @@ GOOD_ENV = {
 
 def test_load_settings_happy_path():
     s = load_settings(GOOD_ENV)
+    assert s.anthropic_api_key == "sk-ant-test"
     assert s.juspay_api_key == "jp_key"
     assert s.juspay_merchant_id == "jp_merchant"
     assert s.juspay_env == "sandbox"
