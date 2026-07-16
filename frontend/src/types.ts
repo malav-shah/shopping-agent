@@ -13,7 +13,7 @@ export type UiEvent =
   | { type: "cart"; items: CartItem[] }
   | { type: "checkout"; order_id: string; items: CartItem[]; total_inr: number }
   | { type: "payment_methods"; order_id: string; total_inr: number }
-  | { type: "card_form"; order_id: string; mode: "full" | "cvv"; card_token?: string }
+  | { type: "card_form"; order_id: string; mode: "full" | "cvv"; card_token?: string | null }
   | { type: "upi"; order_id: string; intent_url: string; variant: "intent" | "qr" }
   | { type: "order_status"; order_id: string; status: string }
   | { type: "error"; text: string }

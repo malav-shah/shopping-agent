@@ -2,6 +2,14 @@ import type { UiEvent } from "./types";
 
 const BASE = "http://localhost:8000";
 
+export class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 /** POST /chat and invoke onEvent for each SSE data frame until "done". */
 export async function streamChat(
   sessionId: string, message: string, onEvent: (e: UiEvent) => void,
@@ -11,19 +19,28 @@ export async function streamChat(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ session_id: sessionId, message }),
   });
-  if (!res.ok || !res.body) throw new Error(`chat failed: ${res.status}`);
+  if (!res.ok || !res.body) throw new HttpError(res.status, `chat failed: ${res.status}`);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let idx;
-    while ((idx = buf.indexOf("\n\n")) >= 0) {
-      const frame = buf.slice(0, idx); buf = buf.slice(idx + 2);
-      if (frame.startsWith("data: ")) onEvent(JSON.parse(frame.slice(6)) as UiEvent);
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf("\n\n")) >= 0) {
+        const frame = buf.slice(0, idx); buf = buf.slice(idx + 2);
+        if (!frame.startsWith("data: ")) continue;
+        try {
+          onEvent(JSON.parse(frame.slice(6)) as UiEvent);
+        } catch (err) {
+          console.warn("skipping malformed SSE frame", frame, err);
+        }
+      }
     }
+  } finally {
+    reader.cancel().catch(() => {});
   }
 }
 
@@ -36,5 +53,5 @@ export async function payCard(body: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`payment failed: ${res.status}`);
+  if (!res.ok) throw new HttpError(res.status, `payment failed: ${res.status}`);
 }

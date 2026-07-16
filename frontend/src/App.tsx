@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { streamChat } from "./api";
+import { streamChat, HttpError } from "./api";
 import type { CartItem, ChatEntry, UiEvent } from "./types";
 import { MessageList } from "./components/MessageList";
 import { CartView } from "./components/CartView";
@@ -23,16 +23,24 @@ export default function App() {
     }
   }, []);
 
+  const pendingRef = useRef<{ text: string; showAsUser: boolean } | null>(null);
+
   const send = useCallback(async (text: string, showAsUser = true) => {
-    if (busyRef.current || !text.trim()) return;
+    if (!text.trim()) return;
+    if (busyRef.current) { pendingRef.current = { text, showAsUser }; return; }
     busyRef.current = true; setBusy(true);
     if (showAsUser) setEntries((prev) => [...prev, { kind: "user", text }]);
     try {
       await streamChat(SESSION_ID, text, handleEvent);
-    } catch {
-      setEntries((prev) => [...prev, { kind: "agent", text: "⚠️ Connection error — is the backend running?" }]);
+    } catch (err) {
+      const msg = err instanceof HttpError && err.status === 409
+        ? "⏳ The agent is still responding — try again in a moment."
+        : "⚠️ Connection error — is the backend running?";
+      setEntries((prev) => [...prev, { kind: "agent", text: msg }]);
     } finally {
       busyRef.current = false; setBusy(false);
+      const next = pendingRef.current;
+      if (next) { pendingRef.current = null; send(next.text, next.showAsUser); }
     }
   }, [handleEvent]);
 
