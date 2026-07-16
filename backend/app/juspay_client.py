@@ -35,7 +35,10 @@ def docker_params(settings: Settings) -> StdioServerParameters:
 
 
 class JuspayClient:
-    """Persistent stdio MCP connection with a call lock (one connection, serialized calls)."""
+    """Persistent stdio MCP connection with a call lock (one connection, serialized calls).
+
+    start() and stop() must run in the same task; use only from the FastAPI lifespan.
+    """
 
     def __init__(self, params: StdioServerParameters):
         self._params = params
@@ -55,7 +58,7 @@ class JuspayClient:
         """Call a juspay-mcp tool and parse its JSON text content."""
         assert self._session, "JuspayClient not started"
         async with self._lock:
-            result = await self._session.call_tool(tool, args)
+            result = await asyncio.wait_for(self._session.call_tool(tool, args), timeout=30)
         text = "".join(c.text for c in result.content if getattr(c, "type", "") == "text")
         try:
             return json.loads(text)
