@@ -1,6 +1,8 @@
 """FastAPI app. create_app takes injected deps so tests run with fakes."""
 from __future__ import annotations
 
+import asyncio
+import json as _json
 import os
 import sqlite3
 from contextlib import asynccontextmanager
@@ -8,11 +10,14 @@ from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app import catalog, orders
+from app.agent import AgentSession
 from app.config import Settings, load_settings
 from app.db import init_db
+from app.events import queue_for
 from app.juspay_client import JuspayClient, docker_params
 
 
@@ -30,6 +35,11 @@ class PayCardRequest(BaseModel):
     session_id: str
     order_id: str
     card: CardPayload
+
+
+class ChatRequest(BaseModel):
+    session_id: str
+    message: str
 
 
 def create_app(conn: sqlite3.Connection, juspay, settings: Settings | None) -> FastAPI:
@@ -84,6 +94,26 @@ def create_app(conn: sqlite3.Connection, juspay, settings: Settings | None) -> F
     @app.get("/orders")
     async def list_orders(session_id: str):
         return orders.list_orders(conn, session_id)
+
+    @app.post("/chat")
+    async def chat(req: ChatRequest):
+        if req.session_id not in app.state.agents:
+            app.state.agents[req.session_id] = AgentSession(
+                req.session_id, conn, juspay, settings)
+        session: AgentSession = app.state.agents[req.session_id]
+
+        async def stream():
+            q = queue_for(req.session_id)
+            turn = asyncio.create_task(session.run_turn(req.message))
+            try:
+                while True:
+                    event = await q.get()
+                    yield f"data: {_json.dumps(event)}\n\n"
+                    if event["type"] == "done":
+                        break
+            finally:
+                await turn
+        return StreamingResponse(stream(), media_type="text/event-stream")
 
     return app
 
