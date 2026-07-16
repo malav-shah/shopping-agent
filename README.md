@@ -10,8 +10,7 @@ production, not PCI-audited. Sandbox only (the backend refuses to boot otherwise
   - a local source clone: `git clone https://github.com/juspay/juspay-mcp && cd juspay-mcp && uv sync`,
     then set `JUSPAY_MCP_CMD=<clone>/.venv/bin/python <clone>/juspay_mcp/stdio.py` in `backend/.env`
 - Node 20+, Python 3.11+, [uv](https://docs.astral.sh/uv/)
-- Claude Code CLI: `npm install -g @anthropic-ai/claude-code`
-- `ANTHROPIC_API_KEY`
+- `GEMINI_API_KEY` (free at https://aistudio.google.com/apikey); model defaults to gemini-2.5-flash (`GEMINI_MODEL` to override)
 - Juspay sandbox credentials: https://sandbox.portal.juspay.in/selfSignUp
 - **A payment gateway configured for the sandbox merchant** (Dashboard → Payment Gateways —
   a dummy/UAT gateway is fine). Without one, every txn fails with `GATEWAY_NOT_FOUND`.
@@ -30,7 +29,7 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 ## Tests
 ```bash
 cd backend && uv run pytest -m "not integration"      # unit tests, no creds needed
-cd backend && uv run pytest tests/integration -m integration  # needs ANTHROPIC_API_KEY
+cd backend && uv run pytest tests/integration -m integration  # needs GEMINI_API_KEY
 ```
 
 ## Payment flows
@@ -55,7 +54,7 @@ Sandbox test cards: see the Juspay docs (test card numbers section) at https://j
    `upi_intent` requires merchant_id. `app/main.py`, `app/agent.py`, and both fakes are
    reconciled. Verified live: order create + status work; txns blocked only by the
    gateway prerequisite above. Re-run `scripts/dump_juspay_tools.py` if juspay-mcp updates.
-2. **Manual E2E acceptance** (needs the gateway configured + `ANTHROPIC_API_KEY` in `backend/.env`):
+2. **Manual E2E acceptance** (needs the gateway configured + `GEMINI_API_KEY` in `backend/.env`):
    1. Start backend + frontend per Run above.
    2. "find me wireless headphones under ₹10,000" → product cards render.
    3. "Add the Aurora headphones" → cart sidebar updates.

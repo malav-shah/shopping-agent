@@ -3,7 +3,7 @@ import pytest
 from app.config import ConfigError, load_settings
 
 GOOD_ENV = {
-    "ANTHROPIC_API_KEY": "sk-ant-test",
+    "GEMINI_API_KEY": "gm-test",
     "JUSPAY_API_KEY": "jp_key",
     "JUSPAY_MERCHANT_ID": "jp_merchant",
     "JUSPAY_ENV": "sandbox",
@@ -12,11 +12,23 @@ GOOD_ENV = {
 
 def test_load_settings_happy_path():
     s = load_settings(GOOD_ENV)
-    assert s.anthropic_api_key == "sk-ant-test"
+    assert s.gemini_api_key == "gm-test"
     assert s.juspay_api_key == "jp_key"
     assert s.juspay_merchant_id == "jp_merchant"
     assert s.juspay_env == "sandbox"
     assert s.db_path == "shopping_agent.db"  # default
+    assert s.gemini_model == "gemini-2.5-flash"  # default
+
+
+def test_gemini_model_override():
+    env = {**GOOD_ENV, "GEMINI_MODEL": "gemini-2.5-pro"}
+    assert load_settings(env).gemini_model == "gemini-2.5-pro"
+
+
+def test_missing_gemini_key_raises():
+    env = {k: v for k, v in GOOD_ENV.items() if k != "GEMINI_API_KEY"}
+    with pytest.raises(ConfigError, match="GEMINI_API_KEY"):
+        load_settings(env)
 
 
 def test_rejects_non_sandbox_env():

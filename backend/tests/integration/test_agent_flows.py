@@ -1,17 +1,14 @@
-"""End-to-end agent loop against the fake juspay MCP server.
-Needs ANTHROPIC_API_KEY + claude CLI; skipped otherwise. Run:
+"""End-to-end agent loop (Gemini) against fake Juspay clients.
+Needs GEMINI_API_KEY; skipped otherwise. Run:
     uv run pytest tests/integration -m integration -v
 
-Two fakes with disjoint state back this test:
-- fake_juspay_mcp.py runs as a stdio subprocess and serves the agent's direct
-  mcp__juspay__* tool calls (create_order, upi_intent, ...).
-- The in-process ChargedJuspay (a FakeJuspay) backs the shop tools' wait_for_payment
-  polling. It never sees the stdio server's orders, so it is scripted to always
-  report CHARGED — otherwise settlement could never be observed locally.
+The agent dispatches its juspay tools through the injected client, so a single
+in-process fake covers both the agent's direct juspay calls (create_order_juspay,
+upi_intent, ...) and the shop tools' wait_for_payment polling. ChargedJuspay
+scripts the polling side to report CHARGED so the settlement chain
+(wait_for_payment -> local order status -> cart clear) is genuinely exercised.
 """
 import os
-import sys
-from pathlib import Path
 
 import pytest
 
@@ -23,30 +20,25 @@ from tests.fake_juspay import FakeJuspay
 
 pytestmark = [
     pytest.mark.integration,
-    pytest.mark.skipif(not os.environ.get("ANTHROPIC_API_KEY"), reason="needs ANTHROPIC_API_KEY"),
+    pytest.mark.skipif(not os.environ.get("GEMINI_API_KEY"), reason="needs GEMINI_API_KEY"),
 ]
-
-FAKE_MCP = {
-    "type": "stdio",
-    "command": sys.executable,
-    "args": [str(Path(__file__).parent / "fake_juspay_mcp.py")],
-}
 
 
 class ChargedJuspay(FakeJuspay):
-    """Polling fake for wait_for_payment: always reports CHARGED, since the real
-    payment state lives in the stdio fake server's process, not here."""
+    """Polling fake that always reports CHARGED (simulates instant UPI payment)."""
 
     async def get_order_status(self, order_id: str) -> dict:
         return {"order_id": order_id, "status": "CHARGED"}
 
 
 class FakeSettings:
-    anthropic_api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+    gemini_api_key = os.environ.get("GEMINI_API_KEY", "")
+    gemini_model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
     juspay_api_key = "x"
-    juspay_merchant_id = "x"
+    juspay_merchant_id = "test_merchant"
     juspay_env = "sandbox"
     db_path = ""
+    juspay_mcp_cmd = ""
 
 
 async def _drain(session_id):
@@ -66,16 +58,12 @@ def conn(tmp_path):
 
 async def test_upi_qr_purchase_flow(conn):
     sid = "itest_upi"
-    agent = AgentSession(sid, conn, ChargedJuspay(), FakeSettings(), juspay_mcp_config=FAKE_MCP)
+    agent = AgentSession(sid, conn, ChargedJuspay(), FakeSettings())
 
-    try:
-        await agent.run_turn("Add the Atomic Habits book to my cart and check out.")
-        await _drain(sid)
-        await agent.run_turn("Yes, I confirm the total. Pay via UPI QR please.")
-        events = await _drain(sid)
-    finally:
-        if agent.connected:
-            await agent.client.disconnect()
+    await agent.run_turn("Add the Atomic Habits book to my cart and check out.")
+    await _drain(sid)
+    await agent.run_turn("Yes, I confirm the total. Pay via UPI QR please.")
+    events = await _drain(sid)
 
     types = [e["type"] for e in events]
     assert "upi" in types, f"agent never showed UPI QR; events: {events}"

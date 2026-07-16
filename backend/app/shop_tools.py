@@ -1,19 +1,48 @@
-"""In-process MCP tools for the agent, created per chat session so handlers
+"""In-process tools for the agent, created per chat session so handlers
 close over (session_id, conn, juspay) — no contextvars, no globals.
 
-make_shop_tools returns {tool_name: SdkMcpTool} for tests; make_shop_server
-wraps them in an SDK MCP server for ClaudeAgentOptions.
+make_shop_tools returns {tool_name: ShopTool}; app.agent declares them to
+Gemini as function declarations and dispatches calls to the handlers.
 """
 from __future__ import annotations
 
 import json
 import sqlite3
-
-from claude_agent_sdk import create_sdk_mcp_server, tool
+from dataclasses import dataclass
+from typing import Awaitable, Callable
 
 from app import cart, catalog, orders
 from app.events import push
 from app.juspay_client import TERMINAL_STATUSES
+
+
+@dataclass
+class ShopTool:
+    name: str
+    description: str
+    input_schema: dict  # JSON schema ({"type": "object", "properties": ..., "required": ...})
+    handler: Callable[[dict], Awaitable[dict]]
+
+
+_PY_TYPES = {str: "string", int: "integer", bool: "boolean", float: "number"}
+
+
+def _normalize_schema(schema: dict) -> dict:
+    """Accept either a full JSON schema or a {param: python-type} shorthand
+    (shorthand marks every param required, like the original SDK did)."""
+    if "type" in schema or "properties" in schema:
+        return schema
+    props = {k: {"type": _PY_TYPES[v]} for k, v in schema.items()}
+    out: dict = {"type": "object", "properties": props}
+    if props:
+        out["required"] = list(props)
+    return out
+
+
+def tool(name: str, description: str, schema: dict):
+    def deco(fn: Callable[[dict], Awaitable[dict]]) -> ShopTool:
+        return ShopTool(name, description, _normalize_schema(schema), fn)
+    return deco
 
 
 def _text(payload) -> dict:
@@ -145,11 +174,3 @@ def make_shop_tools(session_id: str, conn: sqlite3.Connection, juspay) -> dict:
     ]}
     tools["_juspay"] = juspay  # test hook
     return tools
-
-
-def make_shop_server(session_id: str, conn: sqlite3.Connection, juspay):
-    tools = make_shop_tools(session_id, conn, juspay)
-    return create_sdk_mcp_server(
-        name="shop", version="1.0.0",
-        tools=[t for k, t in tools.items() if not k.startswith("_")],
-    )
