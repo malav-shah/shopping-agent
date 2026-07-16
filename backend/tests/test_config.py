@@ -34,3 +34,18 @@ def test_missing_credentials_raise():
     env = {k: v for k, v in GOOD_ENV.items() if k != "JUSPAY_API_KEY"}
     with pytest.raises(ConfigError, match="JUSPAY_API_KEY"):
         load_settings(env)
+
+
+def test_juspay_mcp_cmd_optional():
+    assert load_settings(GOOD_ENV).juspay_mcp_cmd == ""
+    env = {**GOOD_ENV, "JUSPAY_MCP_CMD": "/venv/bin/python /src/juspay_mcp/stdio.py"}
+    assert load_settings(env).juspay_mcp_cmd == "/venv/bin/python /src/juspay_mcp/stdio.py"
+
+
+def test_parse_tool_text_error_prefix():
+    from app.juspay_client import parse_tool_text
+
+    assert parse_tool_text('{"status": "NEW"}', False) == {"status": "NEW"}
+    r = parse_tool_text("ERROR: Tool execution failed: Juspay API HTTPError (400): ...", False)
+    assert r["is_error"] is True
+    assert parse_tool_text("not json", False)["is_error"] is False

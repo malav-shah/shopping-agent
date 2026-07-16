@@ -16,6 +16,9 @@ class Settings:
     juspay_merchant_id: str
     juspay_env: str
     db_path: str
+    # Optional full command line to run juspay-mcp (e.g. from source when Docker
+    # is unavailable): "path/to/python path/to/juspay_mcp/stdio.py". Empty = Docker.
+    juspay_mcp_cmd: str = ""
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
@@ -34,4 +37,5 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         juspay_merchant_id=env["JUSPAY_MERCHANT_ID"],
         juspay_env=juspay_env,
         db_path=env.get("SHOPPING_AGENT_DB", "shopping_agent.db"),
+        juspay_mcp_cmd=env.get("JUSPAY_MCP_CMD", ""),
     )

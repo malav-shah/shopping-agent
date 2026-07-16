@@ -1,7 +1,14 @@
 """A real stdio MCP server that fakes the juspay-mcp tools the agent uses.
 Run as: python tests/integration/fake_juspay_mcp.py
-Every txn succeeds; within THIS server's own ORDERS state, order_status_api
-returns CHARGED after create_txn/upi_intent. That state lives in this
+
+Tool names/args mirror the REAL juspay-mcp server (verified 2026-07-17 via
+scripts/dump_juspay_tools.py against sandbox): `_juspay`-suffixed names,
+string amounts, merchant_id required on upi_intent. (create_txn_juspay's real
+schema uses dotted "order.*" keys, which FastMCP signatures can't express —
+irrelevant here because only the backend's /pay/card calls it, never the agent.)
+
+Every txn succeeds; within THIS server's own ORDERS state, order_status_api_juspay
+returns CHARGED after create_txn_juspay/upi_intent. That state lives in this
 subprocess only — the in-process FakeJuspay used by the shop tools' polling
 never sees it (see test_agent_flows.py for how the test bridges the split)."""
 import json
@@ -13,14 +20,23 @@ ORDERS: dict[str, str] = {}
 
 
 @mcp.tool()
-def create_order(order_id: str, amount: float, currency: str = "INR", customer_id: str = "") -> str:
+def create_order_juspay(
+    order_id: str,
+    amount: str,
+    currency: str = "INR",
+    customer_id: str = "",
+    customer_email: str = "",
+    customer_phone: str = "",
+    return_url: str = "",
+) -> str:
     ORDERS[order_id] = "NEW"
     return json.dumps({"order_id": order_id, "status": "NEW"})
 
 
 @mcp.tool()
-def create_txn(
-    order_id: str,
+def create_txn_juspay(
+    order_id: str = "",
+    merchant_id: str = "",
     payment_method_type: str = "",
     card_number: str = "",
     card_exp_month: str = "",
@@ -35,19 +51,20 @@ def create_txn(
 
 
 @mcp.tool()
-def upi_intent(order_id: str, payment_method_type: str = "", format: str = "") -> str:
+def upi_intent(order_id: str, merchant_id: str = "", upi_app: str = "",
+               sdk_params: bool = True, redirect_after_payment: bool = True) -> str:
     ORDERS[order_id] = "CHARGED"  # pretend the user scans & pays instantly
     return json.dumps({"order_id": order_id,
                        "payment": {"authentication": {"url": f"upi://pay?pa=test@upi&tr={order_id}"}}})
 
 
 @mcp.tool()
-def order_status_api(order_id: str) -> str:
+def order_status_api_juspay(order_id: str) -> str:
     return json.dumps({"order_id": order_id, "status": ORDERS.get(order_id, "NEW")})
 
 
 @mcp.tool()
-def create_refund(order_id: str, unique_request_id: str = "", amount: float = 0) -> str:
+def create_refund_juspay(order_id: str, unique_request_id: str = "", amount: str = "0") -> str:
     ORDERS[order_id] = "REFUNDED"
     return json.dumps({"order_id": order_id, "status": "REFUNDED"})
 
@@ -58,17 +75,18 @@ def get_saved_payment_methods(customer_id: str = "") -> str:
 
 
 @mcp.tool()
-def list_cards(customer_id: str = "") -> str:
+def list_cards_juspay(customer_id: str = "") -> str:
     return get_saved_payment_methods(customer_id)
 
 
 @mcp.tool()
-def create_customer(customer_id: str = "", mobile_number: str = "", email_address: str = "") -> str:
-    return json.dumps({"customer_id": customer_id or "shopping_agent_user", "status": "created"})
+def create_customer_juspay(object_reference_id: str = "", mobile_number: str = "",
+                           email_address: str = "") -> str:
+    return json.dumps({"customer_id": object_reference_id or "shopping_agent_user", "status": "created"})
 
 
 @mcp.tool()
-def get_customer(customer_id: str = "") -> str:
+def get_customer_juspay(customer_id: str = "") -> str:
     return json.dumps({"customer_id": customer_id or "shopping_agent_user"})
 
 

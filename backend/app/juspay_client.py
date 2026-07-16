@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shlex
 from contextlib import AsyncExitStack
 
 from mcp import ClientSession, StdioServerParameters
@@ -18,20 +19,45 @@ from app.config import Settings
 TERMINAL_STATUSES = {"CHARGED", "AUTHORIZATION_FAILED", "AUTHENTICATION_FAILED", "JUSPAY_DECLINED"}
 
 
-def docker_params(settings: Settings) -> StdioServerParameters:
+def _juspay_env(settings: Settings) -> dict:
+    return {
+        "JUSPAY_API_KEY": settings.juspay_api_key,
+        "JUSPAY_MERCHANT_ID": settings.juspay_merchant_id,
+        "JUSPAY_ENV": settings.juspay_env,
+        "JUSPAY_MCP_TYPE": "CORE",
+    }
+
+
+def server_params(settings: Settings) -> StdioServerParameters:
+    """Stdio params for juspay-mcp: JUSPAY_MCP_CMD (source run) if set, else Docker."""
+    if settings.juspay_mcp_cmd:
+        parts = shlex.split(settings.juspay_mcp_cmd)
+        return StdioServerParameters(command=parts[0], args=parts[1:], env=_juspay_env(settings))
     return StdioServerParameters(
         command="docker",
         args=["run", "--pull=always", "--rm", "-i",
               "-e", "JUSPAY_API_KEY", "-e", "JUSPAY_MERCHANT_ID",
               "-e", "JUSPAY_ENV", "-e", "JUSPAY_MCP_TYPE",
               "juspaydotin/juspay-mcp:latest"],
-        env={
-            "JUSPAY_API_KEY": settings.juspay_api_key,
-            "JUSPAY_MERCHANT_ID": settings.juspay_merchant_id,
-            "JUSPAY_ENV": settings.juspay_env,
-            "JUSPAY_MCP_TYPE": "CORE",
-        },
+        env=_juspay_env(settings),
     )
+
+
+# Backwards-compatible alias (scripts/dump_juspay_tools.py imports this name).
+docker_params = server_params
+
+
+def parse_tool_text(text: str, is_error: bool) -> dict:
+    """Parse a juspay-mcp tool result. The server reports API failures as plain
+    text ("ERROR: Tool execution failed: ...") with isError=False, so treat that
+    prefix as an error too — /pay/card must not report such a txn as submitted."""
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return {"raw": text, "is_error": is_error or text.strip().upper().startswith("ERROR")}
+    if isinstance(parsed, dict):
+        return parsed
+    return {"raw": parsed, "is_error": is_error}
 
 
 class JuspayClient:
@@ -60,10 +86,7 @@ class JuspayClient:
         async with self._lock:
             result = await asyncio.wait_for(self._session.call_tool(tool, args), timeout=30)
         text = "".join(c.text for c in result.content if getattr(c, "type", "") == "text")
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError:
-            return {"raw": text, "is_error": bool(result.isError)}
+        return parse_tool_text(text, bool(result.isError))
 
     async def list_tool_schemas(self) -> list[dict]:
         assert self._session, "JuspayClient not started"
@@ -71,7 +94,7 @@ class JuspayClient:
         return [{"name": t.name, "schema": t.inputSchema} for t in tools.tools]
 
     async def get_order_status(self, order_id: str) -> dict:
-        return await self.call("order_status_api", {"order_id": order_id})
+        return await self.call("order_status_api_juspay", {"order_id": order_id})
 
     async def poll_until_terminal(self, order_id: str, timeout_s: int = 120, interval_s: int = 4) -> dict:
         """Poll order status until a terminal state or timeout. Returns the last status payload."""

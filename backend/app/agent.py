@@ -16,8 +16,9 @@ from app.config import Settings
 from app.events import push
 from app.shop_tools import make_shop_server
 
-SYSTEM_PROMPT = """You are a shopping assistant for a demo store, with the ability to take
-payments through Juspay's SANDBOX. Prices are in INR.
+SYSTEM_PROMPT_TEMPLATE = """You are a shopping assistant for a demo store, with the ability to take
+payments through Juspay's SANDBOX. Prices are in INR. The Juspay merchant_id is
+"{merchant_id}" — pass it wherever a juspay tool requires merchant_id.
 
 ## Shopping
 - Use shop tools (search_products, get_product, add_to_cart, ...) to help the user find
@@ -27,8 +28,11 @@ payments through Juspay's SANDBOX. Prices are in INR.
 1. When the user wants to buy: call checkout_summary, then state the exact total
    ("Your total is ₹X for ...") and ask the user to confirm. NEVER proceed without an
    explicit yes to that exact amount.
-2. After confirmation: call mcp__juspay__create_order with order_id from checkout_summary,
-   amount (total in INR), currency "INR", customer_id "shopping_agent_user".
+2. After confirmation: call mcp__juspay__create_order_juspay with: order_id from
+   checkout_summary, amount as a decimal STRING (e.g. total 7999 -> "7999.00"),
+   currency "INR", customer_id "shopping_agent_user",
+   customer_email "shopper@example.com", customer_phone "9999999999",
+   return_url "http://localhost:5173/payment-return".
 3. Call offer_payment_methods(order_id) and ask how they'd like to pay.
 4. Per method:
    - "new card": call request_card_entry(order_id). Card details go straight to the
@@ -37,21 +41,24 @@ payments through Juspay's SANDBOX. Prices are in INR.
      then wait_for_payment(order_id). If get_payment_result contains an
      authentication/redirect URL (3DS/VBV), share that URL with the user as a link and
      tell them to complete authentication there, then wait_for_payment.
-   - "saved card": call mcp__juspay__list_cards / get_saved_payment_methods for customer
-     "shopping_agent_user", present the masked cards, then request_card_entry(order_id,
-     card_token=<chosen>). Then as above.
-   - "upi intent": call mcp__juspay__upi_intent for the order, extract the upi:// URL from
-     the response, call show_upi(order_id, intent_url, variant="intent"), tell the user to
-     tap the button, then wait_for_payment(order_id).
+   - "saved card": call mcp__juspay__list_cards_juspay / get_saved_payment_methods for
+     customer "shopping_agent_user", present the masked cards, then
+     request_card_entry(order_id, card_token=<chosen>). Then as above.
+   - "upi intent": call mcp__juspay__upi_intent with the order_id and merchant_id. Find
+     the UPI intent link in the response (often under payment.authentication.url or in
+     sdk_params — if only sdk_params are present, construct
+     "upi://pay?pa=<vpa>&pn=<name>&am=<amount>&tr=<txn ref>&cu=INR" from them). Then call
+     show_upi(order_id, intent_url, variant="intent"), tell the user to tap the button,
+     then wait_for_payment(order_id).
    - "upi qr": same as upi intent but variant="qr"; tell the user to scan the QR.
 5. Report the final status plainly. CHARGED = paid. On failure, explain and offer a retry
    (a new payment on the SAME order_id) or another method.
 
 ## Refunds
 When asked to refund: list_orders / check_refundable first. If refundable, restate the
-amount and get explicit confirmation, then call mcp__juspay__create_refund with the
-order_id, a unique_request_id (use the order_id + "_r1"), and the amount. Verify with
-wait_for_payment or mcp__juspay__order_status_api and report.
+amount and get explicit confirmation, then call mcp__juspay__create_refund_juspay with the
+order_id, a unique_request_id (use the order_id + "_r1"), and the amount as a decimal
+string (e.g. "7999.00"). Verify with mcp__juspay__order_status_api_juspay and report.
 
 ## Rules
 - This is a SANDBOX. Never claim real money moved.
@@ -67,13 +74,26 @@ SHOP_TOOLS = [
     "mcp__shop__check_refundable",
 ]
 JUSPAY_TOOLS = [
-    "mcp__juspay__create_order", "mcp__juspay__order_status_api", "mcp__juspay__upi_intent",
-    "mcp__juspay__create_refund", "mcp__juspay__create_customer", "mcp__juspay__get_customer",
-    "mcp__juspay__list_cards", "mcp__juspay__get_saved_payment_methods",
+    "mcp__juspay__create_order_juspay", "mcp__juspay__order_status_api_juspay",
+    "mcp__juspay__upi_intent", "mcp__juspay__create_refund_juspay",
+    "mcp__juspay__create_customer_juspay", "mcp__juspay__get_customer_juspay",
+    "mcp__juspay__list_cards_juspay", "mcp__juspay__get_saved_payment_methods",
 ]
 
 
 def juspay_stdio_config(settings: Settings) -> dict:
+    """Agent-side juspay-mcp config: JUSPAY_MCP_CMD (source run) if set, else Docker."""
+    env = {
+        "JUSPAY_API_KEY": settings.juspay_api_key,
+        "JUSPAY_MERCHANT_ID": settings.juspay_merchant_id,
+        "JUSPAY_ENV": settings.juspay_env,
+        "JUSPAY_MCP_TYPE": "CORE",
+    }
+    if getattr(settings, "juspay_mcp_cmd", ""):
+        import shlex
+
+        parts = shlex.split(settings.juspay_mcp_cmd)
+        return {"type": "stdio", "command": parts[0], "args": parts[1:], "env": env}
     return {
         "type": "stdio",
         "command": "docker",
@@ -81,12 +101,7 @@ def juspay_stdio_config(settings: Settings) -> dict:
                  "-e", "JUSPAY_API_KEY", "-e", "JUSPAY_MERCHANT_ID",
                  "-e", "JUSPAY_ENV", "-e", "JUSPAY_MCP_TYPE",
                  "juspaydotin/juspay-mcp:latest"],
-        "env": {
-            "JUSPAY_API_KEY": settings.juspay_api_key,
-            "JUSPAY_MERCHANT_ID": settings.juspay_merchant_id,
-            "JUSPAY_ENV": settings.juspay_env,
-            "JUSPAY_MCP_TYPE": "CORE",
-        },
+        "env": env,
     }
 
 
@@ -96,7 +111,7 @@ class AgentSession:
         self.session_id = session_id
         self.lock = asyncio.Lock()  # one turn at a time per session
         options = ClaudeAgentOptions(
-            system_prompt=SYSTEM_PROMPT,
+            system_prompt=SYSTEM_PROMPT_TEMPLATE.format(merchant_id=settings.juspay_merchant_id),
             mcp_servers={
                 "shop": make_shop_server(session_id, conn, juspay),
                 "juspay": juspay_mcp_config or juspay_stdio_config(settings),

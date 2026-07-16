@@ -55,8 +55,8 @@ async def test_wait_for_payment_updates_local_order(tools, tmp_path):
     summary = _payload(await tools["checkout_summary"].handler({}))
     oid = summary["order_id"]
     fake = tools["_juspay"]
-    await fake.call("create_order", {"order_id": oid})
-    await fake.call("create_txn", {"order_id": oid})
+    await fake.call("create_order_juspay", {"order_id": oid})
+    await fake.call("create_txn_juspay", {"order_id": oid})
     result = _payload(await tools["wait_for_payment"].handler({"order_id": oid, "timeout_s": 5}))
     assert result["status"] == "CHARGED"
 
@@ -73,8 +73,8 @@ async def test_wait_for_payment_failure_does_not_clear_cart(tools):
     oid = summary["order_id"]
     fake = tools["_juspay"]
     fake.fail_next_txn = True
-    await fake.call("create_order", {"order_id": oid})
-    await fake.call("create_txn", {"order_id": oid})
+    await fake.call("create_order_juspay", {"order_id": oid})
+    await fake.call("create_txn_juspay", {"order_id": oid})
     result = _payload(await tools["wait_for_payment"].handler({"order_id": oid, "timeout_s": 5}))
     assert result["status"] == "AUTHORIZATION_FAILED"
     cart_items = _payload(await tools["view_cart"].handler({}))
@@ -86,7 +86,7 @@ async def test_wait_for_payment_pending_does_not_overwrite_created(tools):
     summary = _payload(await tools["checkout_summary"].handler({}))
     oid = summary["order_id"]
     # FakeJuspay returns NEW (non-terminal) for an order never charged
-    await tools["_juspay"].call("create_order", {"order_id": oid})
+    await tools["_juspay"].call("create_order_juspay", {"order_id": oid})
     result = _payload(await tools["wait_for_payment"].handler({"order_id": oid, "timeout_s": 1}))
     assert result["status"] == "NEW"
     # idempotency preserved: same order id on re-checkout

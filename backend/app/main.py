@@ -18,7 +18,15 @@ from app.agent import AgentSession
 from app.config import Settings, load_settings
 from app.db import init_db
 from app.events import queue_for
-from app.juspay_client import JuspayClient, docker_params
+from app.juspay_client import JuspayClient, server_params
+
+# Demo-user contact details required by Juspay's create_order (single-user prototype).
+DEMO_CUSTOMER = {
+    "customer_id": "shopping_agent_user",
+    "customer_email": "shopper@example.com",
+    "customer_phone": "9999999999",
+}
+RETURN_URL = "http://localhost:5173/payment-return"
 
 
 class CardPayload(BaseModel):
@@ -61,16 +69,34 @@ def create_app(conn: sqlite3.Connection, juspay, settings: Settings | None) -> F
             raise HTTPException(404, "Unknown order")
         if not orders.is_payable(conn, req.order_id, req.session_id):
             raise HTTPException(409, f"Order is not payable (status: {o['status']})")
+        amount = f"{o['amount_inr']}.00"  # Juspay expects a string amount like "100.00"
+        customer_id = orders.get_default_customer_id(conn) or DEMO_CUSTOMER["customer_id"]
         # Ensure the Juspay order exists (idempotent on Juspay's side for same order_id).
-        await juspay.call("create_order", {
+        await juspay.call("create_order_juspay", {
             "order_id": req.order_id,
-            "amount": o["amount_inr"],
+            "amount": amount,
             "currency": "INR",
-            "customer_id": orders.get_default_customer_id(conn) or "shopping_agent_user",
+            "customer_id": customer_id,
+            "customer_email": DEMO_CUSTOMER["customer_email"],
+            "customer_phone": DEMO_CUSTOMER["customer_phone"],
+            "return_url": RETURN_URL,
         })
-        txn_args: dict = {"order_id": req.order_id, "payment_method_type": "CARD",
-                          "card_security_code": req.card.card_security_code}
+        # create_txn_juspay uses flattened dotted keys per the real juspay-mcp schema.
+        txn_args: dict = {
+            "order.order_id": req.order_id,
+            "order.amount": amount,
+            "order.currency": "INR",
+            "order.customer_id": customer_id,
+            "order.return_url": RETURN_URL,
+            "merchant_id": settings.juspay_merchant_id if settings else "test_merchant",
+            "payment_method_type": "CARD",
+            "card_security_code": req.card.card_security_code,
+            "redirect_after_payment": "true",
+            "format": "json",
+        }
         if req.card.card_token:
+            # Not in the MCP schema, but juspay-mcp forwards the payload verbatim to
+            # Juspay's /txns, which accepts card_token for saved-card payments.
             txn_args["card_token"] = req.card.card_token
             method = "saved_card"
         else:
@@ -82,7 +108,7 @@ def create_app(conn: sqlite3.Connection, juspay, settings: Settings | None) -> F
                 "save_to_locker": req.card.save_card,
             })
             method = "card"
-        result = await juspay.call("create_txn", txn_args)
+        result = await juspay.call("create_txn_juspay", txn_args)
         # Record first (keep the local trace), then surface transport-level MCP
         # errors as 502 so the agent doesn't long-poll a txn that never started.
         # A gateway decline (valid JSON, e.g. AUTHORIZATION_FAILED) still
@@ -137,7 +163,7 @@ def build_production_app() -> FastAPI:
     settings = load_settings(os.environ)
     conn = init_db(settings.db_path)
     catalog.seed_products(conn)
-    juspay = JuspayClient(docker_params(settings))
+    juspay = JuspayClient(server_params(settings))
     app = create_app(conn=conn, juspay=juspay, settings=settings)
     app.router.lifespan_context = _lifespan
     return app
