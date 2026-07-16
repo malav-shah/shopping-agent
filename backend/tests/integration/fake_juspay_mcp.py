@@ -1,6 +1,9 @@
 """A real stdio MCP server that fakes the juspay-mcp tools the agent uses.
 Run as: python tests/integration/fake_juspay_mcp.py
-Every txn succeeds; order_status_api returns CHARGED after create_txn/upi_intent."""
+Every txn succeeds; within THIS server's own ORDERS state, order_status_api
+returns CHARGED after create_txn/upi_intent. That state lives in this
+subprocess only — the in-process FakeJuspay used by the shop tools' polling
+never sees it (see test_agent_flows.py for how the test bridges the split)."""
 import json
 
 from mcp.server.fastmcp import FastMCP
@@ -57,6 +60,16 @@ def get_saved_payment_methods(customer_id: str = "") -> str:
 @mcp.tool()
 def list_cards(customer_id: str = "") -> str:
     return get_saved_payment_methods(customer_id)
+
+
+@mcp.tool()
+def create_customer(customer_id: str = "", mobile_number: str = "", email_address: str = "") -> str:
+    return json.dumps({"customer_id": customer_id or "shopping_agent_user", "status": "created"})
+
+
+@mcp.tool()
+def get_customer(customer_id: str = "") -> str:
+    return json.dumps({"customer_id": customer_id or "shopping_agent_user"})
 
 
 if __name__ == "__main__":
