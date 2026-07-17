@@ -53,5 +53,8 @@ export async function payCard(body: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new HttpError(res.status, `payment failed: ${res.status}`);
+  if (!res.ok) {
+    const detail = await res.json().then((b) => b?.detail).catch(() => null);
+    throw new HttpError(res.status, detail || `payment failed: ${res.status}`);
+  }
 }

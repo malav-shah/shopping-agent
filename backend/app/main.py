@@ -116,7 +116,11 @@ def create_app(conn: sqlite3.Connection, juspay, settings: Settings | None) -> F
         orders.record_payment_result(conn, req.order_id, method=method,
                                      txn_id=result.get("txn_id"), result=result)
         if result.get("is_error"):
-            raise HTTPException(502, "Payment submission failed at the gateway")
+            detail = "Payment submission failed at the gateway"
+            if "GATEWAY_NOT_FOUND" in str(result.get("raw", "")):
+                detail = ("No payment gateway is configured for this sandbox merchant "
+                          "(GATEWAY_NOT_FOUND) — enable one on the Juspay sandbox dashboard")
+            raise HTTPException(502, detail)
         return {"submitted": True, "order_id": req.order_id}
 
     @app.get("/orders")

@@ -27,9 +27,13 @@ export function CardForm({ sessionId, orderId, mode, cardToken, send }: Props) {
       // Card data went browser→backend only. Now nudge the agent to check the result.
       send(`Payment submitted for order ${orderId} — please check the result.`, false);
     } catch (err) {
-      setErrorMsg(err instanceof HttpError && err.status === 409
-        ? "This order is no longer payable — ask the agent to check out again."
-        : "Payment submission failed — try again.");
+      if (err instanceof HttpError && err.status === 409) {
+        setErrorMsg("This order is no longer payable — ask the agent to check out again.");
+      } else if (err instanceof HttpError && err.status === 502) {
+        setErrorMsg(err.message);  // server explains why the gateway rejected it
+      } else {
+        setErrorMsg("Payment submission failed — try again.");
+      }
       setState("error");
     }
   }
