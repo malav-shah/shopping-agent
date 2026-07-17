@@ -24,6 +24,8 @@ uv run uvicorn app.main:build_production_app --factory --port 8000
 
 # frontend (second terminal)
 cd frontend && npm install && npm run dev   # http://localhost:5173
+# On a phone (same Wi-Fi): open http://<machine-ip>:5173 — the dev server
+# listens on the LAN and proxies /api to the backend, so no other setup needed.
 ```
 
 ## Tests

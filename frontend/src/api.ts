@@ -1,6 +1,8 @@
 import type { UiEvent } from "./types";
 
-const BASE = "http://localhost:8000";
+// Same-origin via the Vite dev proxy (see vite.config.ts) — works from
+// localhost and from phones on the LAN without CORS or extra firewall rules.
+const BASE = "/api";
 
 export class HttpError extends Error {
   status: number;

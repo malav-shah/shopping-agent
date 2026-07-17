@@ -52,7 +52,9 @@ class ChatRequest(BaseModel):
 
 def create_app(conn: sqlite3.Connection, juspay, settings: Settings | None) -> FastAPI:
     app = FastAPI(title="shopping-agent")
+    # localhost + any LAN origin on the Vite port (phone testing via machine IP).
     app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"],
+                       allow_origin_regex=r"http://[\w.\-]+:5173",
                        allow_methods=["*"], allow_headers=["*"])
     app.state.conn = conn
     app.state.juspay = juspay
