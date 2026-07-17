@@ -47,12 +47,15 @@ export default function App() {
   return (
     <div className="app">
       <main className="chat">
-        <header><h1>🛍️ Shop Agent</h1><span className="badge">Juspay sandbox</span></header>
-        <MessageList entries={entries} sessionId={SESSION_ID} send={send} />
+        <header>
+          <h1><span className="brand-mark">❋</span> Shop Agent</h1>
+          <span className="badge">Juspay sandbox</span>
+        </header>
+        <MessageList entries={entries} sessionId={SESSION_ID} busy={busy} send={send} />
         <form className="composer" onSubmit={(e) => { e.preventDefault(); send(input); setInput(""); }}>
           <input value={input} onChange={(e) => setInput(e.target.value)}
-                 placeholder="Try: find me wireless headphones under ₹10,000" disabled={busy} />
-          <button disabled={busy || !input.trim()}>{busy ? "…" : "Send"}</button>
+                 placeholder="Ask for anything — headphones, yoga mats, books…" disabled={busy} />
+          <button disabled={busy || !input.trim()}>{busy ? "Thinking…" : "Send"}</button>
         </form>
       </main>
       <aside className="sidebar"><CartView items={cart} /></aside>
