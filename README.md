@@ -42,6 +42,9 @@ Sandbox test cards: see the Juspay docs (test card numbers section) at https://j
 ## First-run checklist
 - **3DS/VBV**: sandbox card payments may return PENDING_VBV with an authentication URL;
   the agent will share the link — complete it in the browser, then the status poll resolves.
+- **Gemini free-tier quotas** are small per-model daily caps (e.g. 20 req/day on some
+  models); the agent retries 429s with backoff, but if a model's daily quota is spent,
+  point `GEMINI_MODEL` at another flash model (e.g. `gemini-3.5-flash`).
 - **Docker startup** (Docker mode only): each new chat session starts its own juspay-mcp
   container with `--pull=always` (slow first turn per session). Remove `--pull=always` in
   `app/agent.py` and `app/juspay_client.py` for faster local restarts.
